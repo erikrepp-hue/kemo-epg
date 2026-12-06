@@ -21,6 +21,7 @@ The rest of an empty window is "No event scheduled".
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import unicodedata
@@ -1280,11 +1281,21 @@ _LINEAR_KEEP = re.compile(
 )
 
 
+# Event and league-pass slots are published in this guide by default. The
+# provider XMLTV does not list the numbered slots (its channel list has none),
+# and IPTV Expert accepts only one custom EPG URL, so leaving them out left the
+# guide row blank. Set KEMO_PROVIDER_OWNS_EVENTS=1 to leave them out again.
+PROVIDER_OWNS_EVENTS = os.environ.get("KEMO_PROVIDER_OWNS_EVENTS", "") == "1"
+
+
 def provider_owns(ch: dict) -> bool:
     """True when this channel is left out so the provider guide can fill it.
 
-    No channel element and no programmes are written. Linear networks stay.
+    Off unless KEMO_PROVIDER_OWNS_EVENTS=1. When on, no channel element and no
+    programmes are written for event slots. Linear networks always stay.
     """
+    if not PROVIDER_OWNS_EVENTS:
+        return False
     name = ch.get("name") or ""
     category = ch.get("category") or ""
     if category in _PROVIDER_CATEGORIES:
