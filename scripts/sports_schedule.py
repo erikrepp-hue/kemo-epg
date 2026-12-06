@@ -299,6 +299,9 @@ class SportsStats:
     event_from_slate: int = 0
     affiliate_generic_remaining: int = 0
     subtitle_duplicates: int = 0
+    regional_single: int = 0
+    regional_open: int = 0
+    regional_channels: int = 0
     league_pack: dict = field(default_factory=dict)
     samples: list[tuple[str, str, str]] = field(default_factory=list)
 
@@ -874,6 +877,71 @@ def match_games(networks: set[str], league: str | None, start: datetime,
     return found
 
 
+_HOST_PAIR = re.compile(
+    r"\b(?:The\s+)?([A-Z0-9][\w'.-]*(?:\s+[A-Z0-9][\w'.-]*){0,3})\s+hosts?\s+"
+    r"(?:the\s+)?([A-Z0-9][\w'.-]*(?:\s+[A-Z0-9][\w'.-]*){0,3})",
+)
+
+
+def _nick_in(team: str, nick: str) -> bool:
+    nick_n = _norm(nick)
+    team_n = _norm(team)
+    if len(nick_n) < 3 or not team_n:
+        return False
+    last = team_n.split()[-1]
+    return nick_n == last or nick_n == team_n or nick_n in team_n.split()
+
+
+def listing_game(desc: str, games: list[Game]) -> Game | None:
+    """The one game a station listing names, or None when it does not.
+
+    Gracenote-style local grids say "The Patriots host the Bills". That is the
+    station's game. Two such sentences, or none, is not a guess.
+    """
+    pairs = _HOST_PAIR.findall(desc or "")
+    if len(pairs) != 1:
+        return None
+    host, visitor = pairs[0]
+    hits = [g for g in games if _nick_in(g.home, host) and _nick_in(g.away, visitor)]
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def _cbs_fox_local(name: str, nets: set[str]) -> bool:
+    """A CBS or FOX affiliate, not CBS Sports Network, FS1, or Fox News."""
+    if not (nets & {"cbs", "fox"}):
+        return False
+    if nets & {"cbssn", "fs1", "fs2", "nfl-net"}:
+        return False
+    if re.search(r"sports network|fox news|fox business|nfl network", name or "", re.I):
+        return False
+    return bool(re.search(r"\b[KW][A-Z]{2,4}\b", name or ""))
+
+
+def _regional_desc(game: Game, original: str) -> str:
+    when = game.start.astimezone(TZ).strftime("%a %b %-d, %-I:%M %p CT")
+    venue = game.venue or "Venue not listed"
+    lead = f"{when}. {venue}. Regional coverage."
+    original = (original or "").strip()
+    if original and original.lower() not in lead.lower():
+        return f"{lead} {original}"
+    return lead
+
+
+def _candidates_desc(original: str, games: list[Game]) -> str:
+    bits = []
+    for game in games:
+        when = game.start.astimezone(TZ).strftime("%-I:%M %p CT")
+        place = f" — {game.venue}" if game.venue else ""
+        bits.append(f"{when} {game.away} at {game.home}{place}")
+    lead = "Regional game not determined. Candidates: " + "; ".join(bits) + "."
+    original = (original or "").strip()
+    if original:
+        return f"{lead} {original}"
+    return lead
+
+
 def choose_games(found: list[Game], channel_name: str) -> list[Game]:
     """Prefer the game whose team or city is in the channel name; otherwise keep the window."""
     if len(found) <= 1:
@@ -979,6 +1047,7 @@ def apply_sports_titles(playlist: list[dict], progs: dict[str, list[dict]],
     stats = SportsStats(games_loaded=len(games))
     seen: set[str] = set()
     seen_leagues: set[str] = set()
+    assigned_ids: set[str] = set()
     for ch in playlist:
         cid = ch["id"]
         if cid in seen:
@@ -1018,11 +1087,30 @@ def apply_sports_titles(playlist: list[dict], progs: dict[str, list[dict]],
                 found.sort(key=lambda g: abs((g.start - prog["start"]).total_seconds()))
                 best = found[0].league
                 found = [g for g in found if g.league == best]
+            regional = _cbs_fox_local(ch["name"], nets)
+            original_desc = prog.get("desc") or ""
+            listed = None
+            if regional:
+                listed = listing_game(original_desc, [g for g in found if g.league == "nfl"])
+                if listed is not None:
+                    found = [listed]
             chosen = choose_games(found, ch["name"])
             if not chosen:
                 continue
+            undetermined = (
+                regional and listed is None and len(chosen) > 1
+                and all(g.league == "nfl" for g in chosen)
+            )
             if generic:
                 items[index] = _retitle(prog, chosen)
+                if listed is not None and len(chosen) == 1:
+                    items[index]["desc"] = _regional_desc(chosen[0], original_desc)
+                    stats.regional_single += 1
+                    if prog["start"].astimezone(TZ).date().isoformat() == "2026-12-06":
+                        assigned_ids.add(cid)
+                elif undetermined:
+                    items[index]["desc"] = _candidates_desc(original_desc, chosen)
+                    stats.regional_open += 1
                 stats.retitled += 1
                 when = prog["start"].astimezone(TZ).strftime("%Y-%m-%d %H:%M %Z")
                 nashville = (
@@ -1050,6 +1138,7 @@ def apply_sports_titles(playlist: list[dict], progs: dict[str, list[dict]],
             prog["sub"] = _sub_ok(prog.get("title") or "", prog.get("sub") or "")
             scrubbed.append(prog)
         progs[cid] = dedupe_programmes(scrubbed)
+    stats.regional_channels = len(assigned_ids)
     return stats
 
 

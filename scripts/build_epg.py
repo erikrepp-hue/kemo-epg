@@ -2011,6 +2011,9 @@ def main(argv: list[str] | None = None) -> int:
     sports_stats = sports_schedule.apply_sports_titles(playlist, progs, games)
     log(f"  retitled {sports_stats.retitled:,} generic sports programmes; "
         f"matchup sub-title on {sports_stats.subtitled:,} more")
+    log(f"  CBS/FOX locals with one NFL game on Dec 6: {sports_stats.regional_channels:,} "
+        f"({sports_stats.regional_single:,} windows); "
+        f"windows left as candidates: {sports_stats.regional_open:,}")
     desc_samples = sports_schedule.apply_description_matchups(
         playlist, progs, games, cache, args.refresh, log)
     golf_samples = sports_schedule.apply_golf(
