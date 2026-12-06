@@ -5,6 +5,9 @@ on:
     # Daily at 10:00 UTC. GitHub may start the job a few minutes late.
     - cron: "0 10 * * *"
   workflow_dispatch:
+  # Temporary, so this push runs the same build. Removed after the run.
+  push:
+    branches: [main]
 
 permissions:
   contents: write
